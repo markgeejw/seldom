@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -17,13 +18,18 @@ import android.webkit.HttpAuthHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -70,6 +76,7 @@ class SessionActivity : ComponentActivity() {
         }
         val script = assets.open("seldom-input.js").use { it.readBytes().decodeToString() }
         val clipboardScript = assets.open("seldom-clipboard.js").use { it.readBytes().decodeToString() }
+        val keysScript = assets.open("seldom-keys.js").use { it.readBytes().decodeToString() }
         val origin = originOf(host.url).orEmpty()
         val view = SessionWebView(this)
         web = view
@@ -78,17 +85,22 @@ class SessionActivity : ComponentActivity() {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
         }
+        val root = FrameLayout(this)
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         val fallbackScript = if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(view, script, setOf(origin))
             if (installClipboardBridge(view, origin)) {
                 WebViewCompat.addDocumentStartJavaScript(view, clipboardScript, setOf(origin))
+            }
+            if (installExtraKeys(root, view, origin)) {
+                WebViewCompat.addDocumentStartJavaScript(view, keysScript, setOf(origin))
             }
             null
         } else {
             script
         }
         view.webViewClient = SessionClient(host, origin, fallbackScript)
-        setContentView(view)
+        setContentView(root)
         view.requestFocus()
         view.loadUrl(host.url)
     }
@@ -101,6 +113,26 @@ class SessionActivity : ComponentActivity() {
             if (!isMainFrame || sourceOrigin.toString() != origin) return@addWebMessageListener
             val data = message.data ?: return@addWebMessageListener
             bridge.reply(data)?.let(replyProxy::postMessage)
+        }
+        return true
+    }
+
+    private fun installExtraKeys(root: FrameLayout, view: WebView, origin: String): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
+        val bar = ExtraKeysBar(this) { key -> view.evaluateJavascript(extraKeyScript(key), null) }
+        bar.isVisible = false
+        root.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        WebViewCompat.addWebMessageListener(view, "SeldomKeys", setOf(origin)) { _, message, sourceOrigin, isMainFrame, _ ->
+            if (!isMainFrame || sourceOrigin.toString() != origin) return@addWebMessageListener
+            message.data?.let(::parseLatches)?.let(bar::render)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            bar.isVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            bar.updateLayoutParams<FrameLayout.LayoutParams> { bottomMargin = ime.bottom }
+            bar.updatePadding(left = cutout.left, right = cutout.right)
+            insets
         }
         return true
     }

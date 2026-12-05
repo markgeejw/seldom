@@ -12,6 +12,9 @@
 - Ctrl+Alt+Shift+Z toggles capture on and off and shows a toast.
 - Super is reported to the page as `metaKey` / `getModifierState('Meta')` while held.
 - Physical arrow keys are re-dispatched to the WebView so the page receives them.
+- While the on-screen keyboard is open, a key row sits above it: Esc, Tab, Ctrl, Alt, Shift, Super and arrows.
+  - Tapping a modifier cycles off → once → locked. Once releases after the next key; locked holds until tapped again.
+  - Modifiers are held through Selkies' synthetic-key mode, the same path as its own soft keys.
 - Paste from the phone clipboard works in the page (text only).
 - Mouse hover is forwarded to the page so the remote cursor follows it; the Android pointer is hidden.
 
